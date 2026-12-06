@@ -96,6 +96,13 @@ input[type=search]{flex:1 1 160px}
 .step-head label{font-weight:700;flex:1}
 .step-head .when{font-size:.8rem;color:var(--muted);font-variant-numeric:tabular-nums}
 .step-body{padding-right:32px;display:flex;flex-direction:column;gap:8px}
+[hidden]{display:none!important}
+.fold{display:flex;flex-direction:column;gap:10px}
+.bar{height:8px;border-radius:4px;background:var(--sunk);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ok)}
+.mrow{display:grid;grid-template-columns:70px 1fr 110px;gap:10px;align-items:center;font-size:.85rem}
+.mrow b{text-align:left;font-variant-numeric:tabular-nums}
+hr.sep{border:0;border-top:1px solid var(--line);margin:4px 0}
 .add-step{display:flex;gap:8px}
 .add-step input{flex:1}
 .events{display:flex;flex-direction:column;gap:0}
@@ -117,7 +124,7 @@ input[type=search]{flex:1 1 160px}
     </div>
     <div class="row">
       <span class="store-note" id="storeNote"></span>
-      <button class="btn-ghost" id="exportBtn">خروجی اکسل</button><button class="btn-ghost" id="backupBtn">پشتیبان</button><label class="btn-ghost" for="restoreIn" style="cursor:pointer">بازیابی</label><input type="file" id="restoreIn" accept=".json,application/json" hidden>
+      <button class="btn-ghost" id="acctBtn" style="color:var(--fg);font-weight:700">حسابداری</button><button class="btn-ghost" id="exportBtn">خروجی پرونده‌ها</button><button class="btn-ghost" id="backupBtn">پشتیبان</button><label class="btn-ghost" for="restoreIn" style="cursor:pointer">بازیابی</label><input type="file" id="restoreIn" accept=".json,application/json" hidden>
     </div>
   </header>
 
@@ -193,8 +200,8 @@ function setDate(root,id,s){const w=root.querySelector(`[data-date="${id}"]`);co
 
 /* ---------- step templates ---------- */
 const TPL={
-  court:[["assign","ابلاغ و قبول"],["visit","بازدید محلی"],["report","ارسال نظریه"],["fee","دریافت فیش دستمزد"]],
-  nezam:[["assign","ابلاغ / قرارداد نظارت"],["found","فونداسیون"],["frame","اسکلت"],["slabs","سقف‌ها"],["finish","سفت‌کاری و نازک‌کاری"],["end","گزارش پایان کار"],["fee","دریافت حق‌الزحمه"]]
+  court:[["assign","ابلاغ و قبول"],["visit","بازدید محلی"],["report","ارسال نظریه"]],
+  nezam:[["assign","ابلاغ / قرارداد نظارت"],["found","فونداسیون"],["frame","اسکلت"],["slabs","سقف‌ها"],["finish","سفت‌کاری و نازک‌کاری"],["end","گزارش پایان کار"]]
 };
 const TYPE_LABEL={court:"کارشناسی",nezam:"نظام مهندسی"};
 const PARTY_LABEL={court:"مرجع ارجاع (شعبه / دادگاه)",nezam:"مالک / آدرس پروژه"};
@@ -203,7 +210,7 @@ const NO_LABEL={court:"شماره پرونده / کلاسه",nezam:"شماره �
 /* ---------- store: private per-user db, localStorage fallback ---------- */
 let cases=[],db=null,col=null,mode="loading",loadTimer=null,downloads=null;
 const LS="case-tracker-v1";
-function lsLoad(){try{return JSON.parse(localStorage.getItem(LS)||"[]")}catch(e){return[]}}
+function lsLoad(){try{return JSON.parse(localStorage.getItem(LS)||"[]").map(normalize)}catch(e){return[]}}
 function lsSave(){try{localStorage.setItem(LS,JSON.stringify(cases))}catch(e){}}
 const withTimeout=(p,ms)=>Promise.race([p,new Promise(r=>setTimeout(()=>r(null),ms))]);
 async function init(){
@@ -219,7 +226,7 @@ async function init(){
   loadTimer=setTimeout(()=>{if(mode!=="db")note("سرور جواب نمی‌دهد؛ فعلاً روی همین گوشی ذخیره می‌شود")},10000);
   let first=true;
   col.onSnapshot(async s=>{
-    const remote=s.docs.map(d=>({...d.data(),id:d.id}));
+    const remote=s.docs.map(d=>normalize({...d.data(),id:d.id}));
     if(first&&!s.metadata.fromCache){first=false;
       // move anything saved on this device while offline into the account
       const local=lsLoad().filter(l=>!remote.find(r=>r.id===l.id));
@@ -247,15 +254,30 @@ async function removeCase(id){
   if(mode==="db"&&col){try{await col.doc(id).delete()}catch(e){toast("حذف نشد")}}else lsSave();
 }
 
+/* ---------- data shape / money ---------- */
+const num=v=>{const s=String(v==null?"":v).replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[^\d]/g,"");return s?Number(s):""};
+function normalize(c){
+  c.steps=c.steps||[];c.events=c.events||[];
+  c.fee=c.fee||{amount:"",received:false,receivedAmount:"",receivedDate:"",note:""};
+  c.topup=c.topup||{requested:false,requestDate:"",amount:"",received:false,receivedAmount:"",receivedDate:"",note:""};
+  const i=c.steps.findIndex(s=>s.k==="fee");
+  if(i>=0){const s=c.steps.splice(i,1)[0]; // old versions kept the fee as a workflow step
+    if(s.done){c.fee.received=true;c.fee.receivedDate=s.date||"";c.fee.receivedAmount=s.amount||"";c.fee.amount=c.fee.amount||s.amount||"";if(s.note)c.fee.note=s.note}}
+  return c}
+const isRepStep=s=>s.k==="report"||String(s.k).startsWith("sr");
+const pendingReport=c=>c.type==="court"&&c.steps.some(s=>!s.done&&isRepStep(s));
+
 /* ---------- derived ---------- */
 const doneCount=c=>(c.steps||[]).filter(s=>s.done).length;
 const isDone=c=>(c.steps||[]).length>0&&doneCount(c)===(c.steps||[]).length;
 const nextStep=c=>(c.steps||[]).find(s=>!s.done);
 const stepByKey=(c,k)=>(c.steps||[]).find(s=>s.k===k);
 const yearOf=c=>(c.assignDate||"").slice(0,4);
-function lateInfo(c){ // court case with no report sent yet
-  if(c.type!=="court")return null;const r=stepByKey(c,"report");if(!r||r.done)return null;
-  const d=daysSince(c.assignDate);return d!=null&&d>=0?d:null;
+function lateInfo(c){ // days since the assignment (or supplementary request) while the report is unsent
+  if(c.type!=="court")return null;
+  const i=c.steps.findIndex(s=>!s.done&&isRepStep(s));if(i<0)return null;
+  const b=c.steps[i].k==="report"?c.assignDate:(c.steps[i-1]||{}).date;
+  const d=daysSince(b);return d!=null&&d>=0?d:null;
 }
 
 /* ---------- list view ---------- */
@@ -275,13 +297,13 @@ function render(){
   // stats for current year+type
   const base=cases.filter(c=>(F.type==="all"||c.type===F.type)&&(F.year==="all"||yearOf(c)===F.year));
   const open=base.filter(c=>!isDone(c)).length;
-  const noReport=base.filter(c=>c.type==="court"&&!(stepByKey(c,"report")||{}).done).length;
-  const unpaid=base.filter(c=>{const f=stepByKey(c,"fee");return f&&!f.done}).length;
+  const noReport=base.filter(pendingReport).length;
+  const unpaid=base.filter(c=>!c.fee.received).length;
   document.getElementById("stats").innerHTML=
     `<div class="stat"><b>${fa(base.length)}</b><span>کل پرونده‌ها</span></div>`+
     `<div class="stat"><b>${fa(open)}</b><span>در جریان</span></div>`+
     `<div class="stat${noReport?" alert":""}"><b>${fa(noReport)}</b><span>نظریه ارسال‌نشده</span></div>`+
-    `<div class="stat${unpaid?" alert":""}"><b>${fa(unpaid)}</b><span>فیش / حق‌الزحمه نگرفته</span></div>`;
+    `<div class="stat${unpaid?" alert":""}"><b>${fa(unpaid)}</b><span>حق‌الزحمه دریافت‌نشده</span></div>`;
   const list=document.getElementById("list");
   if(mode==="loading"){list.innerHTML=`<div class="empty">در حال خواندن پرونده‌ها…</div>`;return}
   const rows=filtered();
@@ -292,7 +314,7 @@ function render(){
     return `<button class="card" data-open="${esc(c.id)}">
       <div class="card-head"><h3>${esc(c.title)||"بدون عنوان"}</h3>
         ${isDone(c)?`<span class="chip done">تکمیل</span>`:`<span class="chip ${c.type}">${TYPE_LABEL[c.type]}</span>`}</div>
-      <div class="meta">${c.caseNo?`<span>پرونده ${esc(fa(c.caseNo))}</span>`:""}${c.party?`<span>${esc(c.party)}</span>`:""}<span>ابلاغ ${faDate(c.assignDate)}</span>${(c.events||[]).length?`<span>${fa(c.events.length)} واقعه</span>`:""}</div>
+      <div class="meta">${c.caseNo?`<span>پرونده ${esc(fa(c.caseNo))}</span>`:""}${c.party?`<span>${esc(c.party)}</span>`:""}<span>ابلاغ ${faDate(c.assignDate)}</span><span>${c.fee.received?"حق‌الزحمه ✓":"حق‌الزحمه ✗"}</span>${(c.events||[]).length?`<span>${fa(c.events.length)} واقعه</span>`:""}</div>
       <div class="track ${c.type}" aria-label="${fa(doneCount(c))} از ${fa((c.steps||[]).length)} مرحله">${(c.steps||[]).map(s=>`<i class="${s.done?"on":""}" title="${esc(s.t)}"></i>`).join("")}</div>
       ${n?`<div class="next">مرحله بعد: <b>${esc(n.t)}</b>${late!=null?` · <span class="chip late">${fa(late)} روز از ابلاغ</span>`:""}</div>`:""}
     </button>`}).join("");
@@ -336,6 +358,7 @@ function renderDetail(){
     </div>
     <div class="add-step"><input type="text" id="newStep" placeholder="افزودن مرحله دلخواه (مثلاً اعتراض به نظریه)"><button class="btn" data-act="addStep">افزودن</button></div>
   </div>
+  ${suppPanel(c)}${feePanel(c)}
   <div class="panel">
     <h4>ثبت وقایع و اتفاقات</h4>
     <div class="events">${c.events.length?[...c.events].sort((a,b)=>(b.date||"").localeCompare(a.date||"")).map(e=>`
@@ -347,6 +370,38 @@ function renderDetail(){
   </div>
   <div class="row" id="delRow"><button class="btn danger" data-act="askDel">حذف پرونده</button></div>`;
 }
+function suppPanel(c){
+  if(c.type!=="court"||!isDone(c))return "";
+  return `<div class="panel"><h4>نظریه تکمیلی</h4><p class="muted" style="margin:0">نظریه ارسال شده و پرونده بسته است. اگر مرجع قضایی نظریه تکمیلی خواست، پرونده را دوباره در جریان بگیر.</p><div><button class="btn primary" data-act="supp">نظریه تکمیلی خواستند · پرونده دوباره در جریان</button></div></div>`}
+function feePanel(c){
+  const f=c.fee,t=c.topup;
+  const due=Math.max(0,(+f.amount||0)-(f.received?(+f.receivedAmount||0):0));
+  const tdue=t.requested&&!t.received?(+t.amount||0):0;
+  return `<div class="panel"><h4>حق‌الزحمه (مستقل از روند پرونده)</h4>
+    <div class="field"><label for="feeAmt">مبلغ حق‌الزحمه تعیین‌شده (تومان)</label><input type="text" inputmode="numeric" id="feeAmt" value="${esc(f.amount||"")}" placeholder="مثلاً 5000000"></div>
+    <div class="step-head"><input type="checkbox" id="feeRecv" data-tog="feeBox" ${f.received?"checked":""}><label for="feeRecv">حق‌الزحمه دریافت شد</label></div>
+    <div id="tog-feeBox" class="fold" ${f.received?"":"hidden"}>
+      <div class="field"><label for="feeGot">مبلغ دریافت‌شده (تومان)</label><input type="text" inputmode="numeric" id="feeGot" value="${esc(f.receivedAmount||"")}"></div>
+      <div class="field"><label>تاریخ دریافت</label>${datePicker("feeDate",f.receivedDate||todayJ())}</div>
+    </div>
+    <div class="field"><label for="feeNote">توضیحات حق‌الزحمه</label><textarea id="feeNote">${esc(f.note||"")}</textarea></div>
+    <hr class="sep">
+    <h4>تتمه</h4>
+    <div class="step-head"><input type="checkbox" id="tpReq" data-tog="tpBox" ${t.requested?"checked":""}><label for="tpReq">تتمه حق‌الزحمه خواستم</label></div>
+    <div id="tog-tpBox" class="fold" ${t.requested?"":"hidden"}>
+      <div class="grid2">
+        <div class="field"><label for="tpAmt">مبلغ تتمه درخواستی (تومان)</label><input type="text" inputmode="numeric" id="tpAmt" value="${esc(t.amount||"")}"></div>
+        <div class="field"><label>تاریخ درخواست</label>${datePicker("tpReqDate",t.requestDate||todayJ())}</div>
+      </div>
+      <div class="step-head"><input type="checkbox" id="tpRecv" data-tog="tpGot" ${t.received?"checked":""}><label for="tpRecv">تتمه دریافت شد</label></div>
+      <div id="tog-tpGot" class="fold" ${t.received?"":"hidden"}>
+        <div class="field"><label for="tpGotAmt">مبلغ دریافت‌شده (تومان)</label><input type="text" inputmode="numeric" id="tpGotAmt" value="${esc(t.receivedAmount||"")}"></div>
+        <div class="field"><label>تاریخ دریافت</label>${datePicker("tpDate",t.receivedDate||todayJ())}</div>
+      </div>
+      <div class="field"><label for="tpNote">توضیحات تتمه</label><textarea id="tpNote">${esc(t.note||"")}</textarea></div>
+    </div>
+    <p class="muted" style="margin:0">مانده مطالبات این پرونده: <b>${money(due+tdue)}</b></p>
+  </div>`}
 function pullDetail(){ // copy inputs into draft
   draft.steps.forEach((s,i)=>{
     const cb=sheetIn.querySelector("#st"+i);if(!cb)return;
@@ -355,6 +410,15 @@ function pullDetail(){ // copy inputs into draft
     const n=sheetIn.querySelector("#sn"+i);if(n)s.note=n.value.trim();
     const a=sheetIn.querySelector("#amt"+i);if(a)s.amount=a.value?Number(a.value):"";
   });
+  const g=id=>sheetIn.querySelector("#"+id);
+  if(g("feeAmt")){
+    const f=draft.fee;f.amount=num(g("feeAmt").value);f.received=g("feeRecv").checked;
+    f.receivedAmount=f.received?(num(g("feeGot").value)||f.amount):"";f.receivedDate=f.received?readDate(sheetIn,"feeDate"):"";f.note=g("feeNote").value.trim();
+    const t=draft.topup;t.requested=g("tpReq").checked;t.amount=t.requested?num(g("tpAmt").value):t.amount;
+    t.requestDate=t.requested?readDate(sheetIn,"tpReqDate"):"";
+    t.received=t.requested&&g("tpRecv").checked;t.receivedAmount=t.received?(num(g("tpGotAmt").value)||t.amount):"";
+    t.receivedDate=t.received?readDate(sheetIn,"tpDate"):"";t.note=g("tpNote").value.trim();
+  }
 }
 
 /* ---------- sheet: new / edit form ---------- */
@@ -398,10 +462,16 @@ document.addEventListener("click",async e=>{
     case "noDel":document.getElementById("delRow").innerHTML=`<button class="btn danger" data-act="askDel">حذف پرونده</button>`;break;
     case "del":{const id=draft.id;closeSheet();await removeCase(id);toast("پرونده حذف شد");break}
     case "saveForm":await saveForm();break;
+    case "supp":{pullDetail();const n=draft.steps.filter(x=>String(x.k).startsWith("sa")).length+1;
+      draft.steps.push({k:"sa"+n,t:"ابلاغ نظریه تکمیلی "+fa(n),done:true,date:todayJ(),note:""},{k:"sr"+n,t:"ارسال نظریه تکمیلی "+fa(n),done:false,date:"",note:""});
+      await commitDraft("پرونده دوباره در جریان قرار گرفت");break}
+    case "acctExport":acctExport();break;
   }
 });
 function segPress(b){b.parentElement.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",x===b?"true":"false"))}
 document.addEventListener("change",e=>{
+  if(e.target.dataset&&e.target.dataset.tog){const b=document.getElementById("tog-"+e.target.dataset.tog);if(b)b.hidden=!e.target.checked;return}
+  if(e.target.id==="acctYear"){acctYear=e.target.value;renderAcct();return}
   const cb=e.target.closest(".step-head input[type=checkbox]");
   if(cb){const step=cb.closest(".step");const body=step.querySelector(".step-body");body.hidden=!cb.checked;
     step.querySelector(".when").textContent=cb.checked?faDate(readDate(step,"sd"+step.dataset.step)):"";return}
@@ -409,6 +479,7 @@ document.addEventListener("change",e=>{
 });
 document.getElementById("q").addEventListener("input",e=>{F.q=e.target.value;render()});
 document.getElementById("addBtn").addEventListener("click",()=>openForm(null));
+document.getElementById("acctBtn").addEventListener("click",openAcct);
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!sheet.hidden)closeSheet()});
 
 async function commitDraft(msg){
@@ -428,7 +499,7 @@ async function saveForm(){
     const type=sheetIn.querySelector('#fType [aria-pressed="true"]').dataset.v;
     const c={id:uid(),type,...vals,createdAt:new Date().toISOString(),events:[],
       steps:TPL[type].map(([k,t])=>({k,t,done:k==="assign",date:k==="assign"?vals.assignDate:"",note:""}))};
-    await saveCase(c);toast("پرونده ثبت شد");openDetail(c.id);
+    normalize(c);await saveCase(c);toast("پرونده ثبت شد");openDetail(c.id);
   }
 }
 
@@ -438,10 +509,10 @@ document.getElementById("exportBtn").addEventListener("click",async()=>{
   const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
   const head=["نوع","عنوان","شماره پرونده","مرجع/مالک","تاریخ ابلاغ","وضعیت",...allSteps,"مبلغ دریافتی","شرح کار","وقایع"];
   const lines=cases.slice().sort((a,b)=>(a.assignDate||"").localeCompare(b.assignDate||"")).map(c=>{
-    const fee=(c.steps||[]).find(s=>s.k==="fee");
+    const fee=c.fee;
     return [TYPE_LABEL[c.type],c.title,c.caseNo,c.party,c.assignDate,isDone(c)?"تکمیل":"در جریان",
       ...allSteps.map(t=>{const s=(c.steps||[]).find(x=>x.t===t);return s?(s.done?(s.date||"✓")+(s.note?" – "+s.note:""):"—"):""}),
-      fee&&fee.amount?fee.amount:"",c.desc,(c.events||[]).map(e=>e.date+": "+e.text).join(" | ")].map(q).join(",")});
+      fee&&fee.received?(fee.receivedAmount||fee.amount):"",c.desc,(c.events||[]).map(e=>e.date+": "+e.text).join(" | ")].map(q).join(",")});
   const csv="﻿"+[head.map(q).join(","),...lines].join("\r\n");
   saveFile(`parvandeha-${todayJ().replace(/\//g,"-")}.csv`,csv,"text/csv");
 });
@@ -450,8 +521,57 @@ function saveFile(name,text,type){const a=document.createElement("a");a.href=URL
 document.getElementById("backupBtn").addEventListener("click",()=>{saveFile(`parvandeha-backup-${todayJ().replace(/\//g,"-")}.json`,JSON.stringify(cases,null,1),"application/json");toast("فایل پشتیبان ذخیره شد")});
 document.getElementById("restoreIn").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;
   try{const arr=JSON.parse(await f.text());if(!Array.isArray(arr))throw 0;let n=0;
-    arr.forEach(c=>{if(c&&c.id&&c.type){const i=cases.findIndex(x=>x.id===c.id);if(i>=0)cases[i]=c;else cases.push(c);n++}});
+    arr.forEach(c=>{if(c&&c.id&&c.type){normalize(c);const i=cases.findIndex(x=>x.id===c.id);if(i>=0)cases[i]=c;else cases.push(c);n++}});
     lsSave();render();toast(fa(n)+" پرونده بازیابی شد")}catch(err){toast("این فایل پشتیبان معتبر نیست")}e.target.value=""});
+/* ---------- accounting ---------- */
+let acctYear=null;
+function receipts(){const r=[];cases.forEach(c=>{
+  if(c.fee.received)r.push({date:c.fee.receivedDate||"",kind:"حق‌الزحمه",c,amount:+(c.fee.receivedAmount||c.fee.amount||0)});
+  if(c.topup.received)r.push({date:c.topup.receivedDate||"",kind:"تتمه",c,amount:+(c.topup.receivedAmount||c.topup.amount||0)})});
+  return r.sort((a,b)=>b.date.localeCompare(a.date))}
+function receivables(){const r=[];cases.forEach(c=>{const f=c.fee,t=c.topup;
+  if(+f.amount&&!f.received)r.push({kind:"حق‌الزحمه",c,amount:+f.amount});
+  else if(f.received&&+f.amount>+(f.receivedAmount||0))r.push({kind:"باقی‌مانده حق‌الزحمه",c,amount:+f.amount-+f.receivedAmount});
+  if(t.requested&&!t.received&&+t.amount)r.push({kind:"تتمه",c,amount:+t.amount})});return r}
+const sum=a=>a.reduce((x,r)=>x+r.amount,0);
+function openAcct(){sheetIn.dataset.view="acct";acctYear=acctYear||todayJ().slice(0,4);renderAcct();showSheet()}
+function acctRows(){return receipts().filter(r=>acctYear==="all"||r.date.slice(0,4)===acctYear)}
+function renderAcct(){
+  const all=receipts(),cur=todayJ().slice(0,4);
+  const years=[...new Set([cur,...all.map(r=>r.date.slice(0,4)).filter(Boolean)])].sort().reverse();
+  const rs=acctRows(),rec=receivables(),total=sum(rs);
+  const months=Array.from({length:12},()=>0);rs.forEach(r=>{const p=parseJ(r.date);if(p)months[p.m-1]+=r.amount});
+  const mx=Math.max(1,...months);
+  sheetIn.innerHTML=`
+  <div class="sheet-bar"><button class="btn" data-act="close">بازگشت</button><h2>حسابداری درآمد</h2><button class="btn primary" data-act="acctExport">خروجی اکسل</button></div>
+  <div class="row"><select id="acctYear" aria-label="سال">${years.map(y=>`<option value="${y}"${y===acctYear?" selected":""}>سال ${fa(y)}</option>`).join("")}<option value="all"${acctYear==="all"?" selected":""}>همه سال‌ها</option></select></div>
+  <div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+    <div class="stat"><b>${money(total)||"—"}</b><span>درآمد دریافتی</span></div>
+    <div class="stat${sum(rec)?" alert":""}"><b>${money(sum(rec))}</b><span>مطالبات باقی‌مانده</span></div>
+    <div class="stat"><b>${money(sum(rs.filter(r=>r.kind==="حق‌الزحمه")))}</b><span>از حق‌الزحمه</span></div>
+    <div class="stat"><b>${money(sum(rs.filter(r=>r.kind==="تتمه")))}</b><span>از تتمه</span></div>
+  </div>
+  ${acctYear!=="all"?`<div class="panel"><h4>درآمد ماهانه</h4>${months.map((v,i)=>`<div class="mrow"><span>${MONTHS[i]}</span><div class="bar"><i style="width:${v/mx*100}%"></i></div><b>${v?fa(v.toLocaleString("en-US")):"—"}</b></div>`).join("")}</div>`:""}
+  <div class="panel"><h4>دریافتی‌ها (${fa(rs.length)})</h4>
+    ${rs.length?`<div class="events">${rs.map(r=>`<div class="ev"><time>${faDate(r.date)}</time><p>${esc(r.c.title)||"بدون عنوان"} <span class="muted">· ${r.kind}${r.c.caseNo?" · "+esc(fa(r.c.caseNo)):""}</span></p><b style="white-space:nowrap">${fa(r.amount.toLocaleString("en-US"))}</b></div>`).join("")}</div>`:`<p class="muted">در این بازه دریافتی ثبت نشده. در صفحه هر پرونده، بخش حق‌الزحمه را تیک بزن و مبلغ را بنویس.</p>`}
+  </div>
+  <div class="panel"><h4>مطالبات باقی‌مانده (${fa(rec.length)})</h4>
+    ${rec.length?`<div class="events">${rec.map(r=>`<div class="ev"><time>${faDate(r.c.assignDate)}</time><p>${esc(r.c.title)||"بدون عنوان"} <span class="muted">· ${r.kind}</span></p><b style="white-space:nowrap">${fa(r.amount.toLocaleString("en-US"))}</b></div>`).join("")}</div>`:`<p class="muted">مطالبه باز نداری.</p>`}
+  </div>`;
+}
+function acctExport(){
+  const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
+  const rs=acctRows().slice().sort((a,b)=>a.date.localeCompare(b.date));
+  const head=["تاریخ دریافت","نوع کار","عنوان پرونده","شماره پرونده","شرح","مبلغ (تومان)"];
+  const lines=rs.map(r=>[r.date,TYPE_LABEL[r.c.type],r.c.title,r.c.caseNo,r.kind,r.amount].map(q).join(","));
+  lines.push(["","","","","جمع کل",sum(rs)].map(q).join(","));
+  const rec=receivables();
+  if(rec.length){lines.push("");lines.push(["مطالبات باقی‌مانده"].map(q).join(","));
+    rec.forEach(r=>lines.push(["",TYPE_LABEL[r.c.type],r.c.title,r.c.caseNo,r.kind,r.amount].map(q).join(",")));
+    lines.push(["","","","","جمع مطالبات",sum(rec)].map(q).join(","))}
+  saveFile(`daramad-${acctYear}.csv`,"﻿"+[head.map(q).join(","),...lines].join("\r\n"),"text/csv");
+}
+
 let toastT=null;
 function toast(m){let el=document.querySelector(".toast");if(!el){el=document.createElement("div");el.className="toast";el.setAttribute("role","status");document.body.appendChild(el)}
   el.textContent=m;el.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>el.hidden=true,2200)}
